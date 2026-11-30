@@ -53,7 +53,7 @@ test('parses individual alerts in a mixed Slack notification', () => {
   assert.deepEqual(readSlackAlerts(body, body.event, { ...config, alertName: 'Other' }), []);
 });
 
-test('keeps the check, value and troubleshooting details for same-name alerts', async (t) => {
+test('forwards the complete body of each same-name alert', async (t) => {
   const store = openStore(':memory:');
   t.after(() => store.close());
   const posts = [];
@@ -61,22 +61,20 @@ test('keeps the check, value and troubleshooting details for same-name alerts', 
     store, target, onCall,
     async send(request) { posts.push(request); return root; },
   });
-  const checks = ['cache_health', 'scheduler_health'];
-  const instances = checks.map((check) => block(check)
-    .replace('Value: A=1', 'Value: A=1, B=1')
-    .replace(' - instance = ', ' - check = ')
-    .concat('\n - description = Run the recovery audit.'));
+  const instances = ['cache', 'scheduler'].map((instance) => [
+    block(instance),
+    ' - description = Run the audit and tell @someone.',
+    ' - runbook_url = https://example.com/runbook',
+    'Source: <https://example.com/source|View rule>',
+    'Silence: https://example.com/silence',
+  ].join('\n'));
   const body = envelope(['**Firing**', ...instances].join('\n\n'));
   store.enqueue(readSlackAlerts(body, body.event, config));
   while (await deliver()) {}
 
-  assert.deepEqual(posts.map(({ content }) => content), checks.map((check) => [
-    '@on-call · Firing · Example alert',
-    `warning · check=${check}`,
-    'Value: A=1, B=1',
-    'Example condition',
-    'Run the recovery audit.',
-  ].join('\n')));
+  assert.deepEqual(posts.map(({ content }) => content), instances.map((instance) =>
+    `@on-call · Firing · Example alert\n\n${instance.replaceAll('@', '＠')}`
+  ));
 });
 
 test('Slack ACK follows enqueue, and a storage failure leaves the event unacknowledged', async () => {

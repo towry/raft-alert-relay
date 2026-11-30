@@ -2,33 +2,33 @@ import { createHash } from 'node:crypto';
 import { SocketModeClient } from '@slack/socket-mode';
 
 const heading = /^\s*\*{1,2}(Firing|Resolved)\*{1,2}\s*$/i;
-const valueLine = /^\s*Value:\s*(.*)$/i;
+const valueLine = /^\s*Value:/i;
 const field = /^\s*-\s+([\w.:-]+)\s*=\s*(.*?)\s*$/;
 
 function readSections(text) {
   const alerts = [];
   let status;
   let alert;
-  let fields;
+  let readingLabels = false;
   for (const line of text.split(/\r?\n/)) {
     const section = line.match(heading);
-    const value = line.match(valueLine);
     if (section) {
       status = section[1].toLowerCase();
       alert = undefined;
-      fields = undefined;
-    } else if (status && value) {
-      alert = { status, value: value[1], labels: new Map(), annotations: new Map() };
+      readingLabels = false;
+    } else if (status && valueLine.test(line)) {
+      alert = { status, labels: new Map(), lines: [line] };
       alerts.push(alert);
-      fields = undefined;
-    } else if (alert && line.trim() === 'Labels:') {
-      fields = alert.labels;
-    } else if (alert && line.trim() === 'Annotations:') {
-      fields = alert.annotations;
-    } else if (fields) {
-      const pair = line.match(field);
-      if (pair) fields.set(pair[1], pair[2]);
-      else if (line.trim()) fields = undefined;
+      readingLabels = false;
+    } else if (alert) {
+      alert.lines.push(line);
+      if (line.trim() === 'Labels:') {
+        readingLabels = true;
+      } else if (readingLabels) {
+        const pair = line.match(field);
+        if (pair) alert.labels.set(pair[1], pair[2]);
+        else if (line.trim()) readingLabels = false;
+      }
     }
   }
   return alerts;
@@ -43,7 +43,7 @@ export function readSlackAlerts(body, event, { channelId, botId, alertName }) {
     .map(({ text }) => text)
     .filter((text) => typeof text === 'string' && text.trim());
   const texts = attachmentBodies.length ? attachmentBodies : [event.text ?? ''];
-  return texts.flatMap(readSections).flatMap(({ status, value, labels, annotations }, index) => {
+  return texts.flatMap(readSections).flatMap(({ status, labels, lines }, index) => {
     const name = labels.get('alertname');
     if (!name || (alertName && name !== alertName)) return [];
     const key = createHash('sha256')
@@ -55,12 +55,7 @@ export function readSlackAlerts(body, event, { channelId, botId, alertName }) {
       key,
       status,
       name,
-      service: labels.get('service'),
-      severity: labels.get('severity'),
-      check: labels.get('check'),
-      value,
-      summary: annotations.get('summary'),
-      description: annotations.get('description'),
+      body: lines.join('\n').trimEnd(),
     }];
   });
 }

@@ -1,10 +1,37 @@
 import { createHash } from 'node:crypto';
 
+const MAX_ALERT_BODY_LENGTH = 30_000;
+
 // Provider text is display data. Only the configured on-call user may be mentioned.
 function plainText(value = '', limit = 400) {
   return value.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, ' ')
     .trim().slice(0, limit).replaceAll('@', '＠').replaceAll('#', '＃')
     .replace(/[<>`[\]]/g, '');
+}
+
+function formatContent(heading, alert) {
+  if (alert.body) {
+    const body = alert.body.replaceAll('@', '＠');
+    const text = body.length <= MAX_ALERT_BODY_LENGTH
+      ? body
+      : `${body.slice(0, MAX_ALERT_BODY_LENGTH).toWellFormed()}\n[Alert body truncated]`;
+    return `${heading}\n\n${text}`;
+  }
+
+  // Alerts queued before raw bodies were supported may still carry a summary.
+  const check = plainText(alert.check);
+  const value = plainText(alert.value);
+  return [
+    heading,
+    [
+      plainText(alert.service),
+      plainText(alert.severity),
+      check && `check=${check}`,
+    ].filter(Boolean).join(' · '),
+    value && `Value: ${value}`,
+    plainText(alert.summary),
+    plainText(alert.description),
+  ].filter(Boolean).join('\n');
 }
 
 export function createRelay({ store, send, target, onCall }) {
@@ -25,21 +52,10 @@ export function createRelay({ store, send, target, onCall }) {
     }
 
     const firing = alert.status === 'firing';
-    const check = plainText(alert.check);
-    const value = plainText(alert.value);
+    const heading = `${firing ? `@${onCall.name} · Firing` : 'Resolved'} · ${plainText(alert.name)}`;
     const message = request ?? {
       target: firing ? target : incident.thread,
-      content: [
-        `${firing ? `@${onCall.name} · Firing` : 'Resolved'} · ${plainText(alert.name)}`,
-        [
-          plainText(alert.service),
-          plainText(alert.severity),
-          check && `check=${check}`,
-        ].filter(Boolean).join(' · '),
-        value && `Value: ${value}`,
-        plainText(alert.summary),
-        plainText(alert.description),
-      ].filter(Boolean).join('\n'),
+      content: formatContent(heading, alert),
       idempotencyKey: createHash('sha256').update(alert.eventId).digest('hex'),
       ...(firing ? { mentions: [{ type: 'agent', id: onCall.id, name: onCall.name }] } : {}),
     };
