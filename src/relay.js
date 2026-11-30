@@ -1,0 +1,66 @@
+import { createHash } from 'node:crypto';
+
+// Provider text is display data. Only the configured on-call user may be mentioned.
+function plainText(value = '', limit = 400) {
+  return value.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, ' ')
+    .trim().slice(0, limit).replaceAll('@', '＠').replaceAll('#', '＃')
+    .replace(/[<>`[\]]/g, '');
+}
+
+export function createRelay({ store, send, target, onCall }) {
+  return async function deliverNext(now = Date.now()) {
+    const item = store.first(now);
+    if (!item) return false;
+    const { id, alert, request, attempts } = item;
+    const incident = store.incident(alert.key);
+
+    if (incident && alert.observedAt <= incident.observed_at) {
+      store.discard(id);
+      return true;
+    }
+
+    if (alert.status === incident?.status || (alert.status === 'resolved' && !incident?.thread)) {
+      store.finish(id, alert, incident?.thread);
+      return true;
+    }
+
+    const firing = alert.status === 'firing';
+    const message = request ?? {
+      target: firing ? target : incident.thread,
+      content: [
+        `${firing ? `@${onCall.name} · Firing` : 'Resolved'} · ${plainText(alert.name)}`,
+        [plainText(alert.service), plainText(alert.severity)].filter(Boolean).join(' · '),
+        plainText(alert.summary),
+      ].filter(Boolean).join('\n'),
+      idempotencyKey: createHash('sha256').update(alert.eventId).digest('hex'),
+      ...(firing ? { mentions: [{ type: 'agent', id: onCall.id, name: onCall.name }] } : {}),
+    };
+
+    if (!request) store.rememberRequest(id, message);
+    let messageId;
+    try {
+      messageId = await send(message);
+    } catch (error) {
+      store.defer(id, now + Math.min(1_000 * 2 ** attempts, 60_000));
+      throw error;
+    }
+    const thread = firing ? `${message.target}:${messageId.slice(0, 8)}` : incident.thread;
+    store.finish(id, alert, thread);
+    return true;
+  };
+}
+
+export function raftSender(client, logger) {
+  return async (request) => {
+    const result = await client.messages.sendV2(request);
+    if (!result.ok || result.data.state !== 'sent') {
+      throw new Error(`Raft send not committed (HTTP ${result.status ?? 'unavailable'})`);
+    }
+    const { messageId, unresolvedMentionHandles, notStartedAgents, pendingMentionActions } = result.data;
+    if (!/^[0-9a-f]{8}/i.test(messageId ?? '')) throw new Error('Raft returned no usable message ID');
+    if (unresolvedMentionHandles?.length || notStartedAgents?.length || pendingMentionActions?.length) {
+      logger.warn('Raft posted the message but reported a mention or wake-up issue');
+    }
+    return messageId;
+  };
+}

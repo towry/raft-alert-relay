@@ -1,0 +1,19 @@
+{
+  "name": "raft-alert-relay",
+  "version": "0.1.0",
+  "description": "Route monitoring alerts to Raft",
+  "scripts": {
+    "test": "node --test",
+    "start": "node src/main.js"
+  },
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@botiverse/raft-sdk": "0.41.0",
+    "@slack/socket-mode": "3.2.0"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "private": true
+}
