@@ -25,12 +25,20 @@ export function createRelay({ store, send, target, onCall }) {
     }
 
     const firing = alert.status === 'firing';
+    const check = plainText(alert.check);
+    const value = plainText(alert.value);
     const message = request ?? {
       target: firing ? target : incident.thread,
       content: [
         `${firing ? `@${onCall.name} · Firing` : 'Resolved'} · ${plainText(alert.name)}`,
-        [plainText(alert.service), plainText(alert.severity)].filter(Boolean).join(' · '),
+        [
+          plainText(alert.service),
+          plainText(alert.severity),
+          check && `check=${check}`,
+        ].filter(Boolean).join(' · '),
+        value && `Value: ${value}`,
         plainText(alert.summary),
+        plainText(alert.description),
       ].filter(Boolean).join('\n'),
       idempotencyKey: createHash('sha256').update(alert.eventId).digest('hex'),
       ...(firing ? { mentions: [{ type: 'agent', id: onCall.id, name: onCall.name }] } : {}),

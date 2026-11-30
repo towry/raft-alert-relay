@@ -53,6 +53,32 @@ test('parses individual alerts in a mixed Slack notification', () => {
   assert.deepEqual(readSlackAlerts(body, body.event, { ...config, alertName: 'Other' }), []);
 });
 
+test('keeps the check, value and troubleshooting details for same-name alerts', async (t) => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  const posts = [];
+  const deliver = createRelay({
+    store, target, onCall,
+    async send(request) { posts.push(request); return root; },
+  });
+  const checks = ['cache_health', 'scheduler_health'];
+  const instances = checks.map((check) => block(check)
+    .replace('Value: A=1', 'Value: A=1, B=1')
+    .replace(' - instance = ', ' - check = ')
+    .concat('\n - description = Run the recovery audit.'));
+  const body = envelope(['**Firing**', ...instances].join('\n\n'));
+  store.enqueue(readSlackAlerts(body, body.event, config));
+  while (await deliver()) {}
+
+  assert.deepEqual(posts.map(({ content }) => content), checks.map((check) => [
+    '@on-call · Firing · Example alert',
+    `warning · check=${check}`,
+    'Value: A=1, B=1',
+    'Example condition',
+    'Run the recovery audit.',
+  ].join('\n')));
+});
+
 test('Slack ACK follows enqueue, and a storage failure leaves the event unacknowledged', async () => {
   const client = new EventEmitter();
   client.start = async () => {};
