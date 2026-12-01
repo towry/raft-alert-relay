@@ -36,7 +36,7 @@ Run `npm test` for the parser, queue, retry, and Raft SDK contract tests. The te
 
 ## GitHub subscriptions
 
-Save `github-policy.json` next to the relay SQLite database and run `npm start` to enable GitHub alongside Slack. The default location is `data/github-policy.json`. If the default file is absent, the relay starts in Slack-only mode. Both sources use the same Raft sending identity and `STATE_PATH`, with separate queues in SQLite. Keep the policy file and database private to the relay service. Add the sending identity to the GitHub destinations so it can post and reply in tasks.
+Run `npm start` to create `github-policy.json` next to the relay SQLite database. The default location is `data/github-policy.json`. The starter file has mode `0600` and the relay keeps running Slack while the policy is empty. Fill in the policy and restart to enable GitHub alongside Slack. The relay preserves an existing policy across restarts. Both sources use the same Raft sending identity and `STATE_PATH`, with separate queues in SQLite. Keep the policy file and database private to the relay service. Add the sending identity to the GitHub destinations so it can post and reply in tasks.
 
 | Setting | Description |
 | --- | --- |

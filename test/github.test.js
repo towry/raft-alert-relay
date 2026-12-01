@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createPublisherClient } from '../src/delivery.js';
 import { createGitHubServers } from '../src/github-http.js';
-import { parsePolicy } from '../src/github-policy.js';
+import { loadPolicy, parsePolicy } from '../src/github-policy.js';
 import { createGitHubDelivery } from '../src/github-relay.js';
 import { createGitHubStore } from '../src/github-store.js';
 import { runRelay } from '../src/main.js';
@@ -302,4 +302,27 @@ test('the main relay runs Slack and GitHub together on one SQLite database', { t
   } finally {
     db.close();
   }
+});
+
+test('first startup initializes a private default policy and preserves it on restart', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'relay-policy-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'data', 'github-policy.json');
+
+  assert.throws(() => loadPolicy(path), /must be readable and valid/);
+  assert.equal(loadPolicy(path, { initialize: true }), undefined);
+  const starter = await readFile(path, 'utf8');
+  const initial = await stat(path);
+  assert.equal(initial.mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(starter), { webhooks: {}, clients: {} });
+  assert.equal(loadPolicy(path, { initialize: true }), undefined);
+  assert.equal((await stat(path)).ino, initial.ino);
+
+  const configured = JSON.stringify({
+    webhooks: { [repo]: webhookSecret },
+    clients: { reader: { token: readerToken, routes: { [repo]: ['#ci'] } } },
+  });
+  await writeFile(path, configured);
+  assert.equal(loadPolicy(path, { initialize: true }).webhookSecret(repo), webhookSecret);
+  assert.equal(await readFile(path, 'utf8'), configured);
 });

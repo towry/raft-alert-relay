@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { isRecord, normalizeChannel, normalizeRepo, parseTarget } from './github-events.js';
 
 const tokenPattern = /^[a-zA-Z0-9_-]{32,128}$/;
+const starterPolicy = { webhooks: {}, clients: {} };
 
 function requireConfig(condition) {
   if (!condition) throw new Error('Invalid GitHub relay policy');
@@ -14,6 +16,7 @@ function digest(token) {
 
 export function parsePolicy(config) {
   requireConfig(isRecord(config) && isRecord(config.webhooks) && isRecord(config.clients));
+  if (Object.keys(config.webhooks).length === 0 && Object.keys(config.clients).length === 0) return undefined;
   const webhooks = new Map();
   const secrets = new Set();
   for (const [repo, secret] of Object.entries(config.webhooks)) {
@@ -58,11 +61,35 @@ export function parsePolicy(config) {
   };
 }
 
-export function loadPolicy(path, { optional = false } = {}) {
+function readPolicyFile(path, initialize) {
   try {
-    return parsePolicy(JSON.parse(readFileSync(path, 'utf8')));
+    return readFileSync(path, 'utf8');
   } catch (error) {
-    if (optional && error.code === 'ENOENT') return undefined;
+    if (!initialize || error.code !== 'ENOENT') throw error;
+  }
+
+  const parent = dirname(path);
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const temporary = mkdtempSync(join(parent, '.github-policy-'));
+  try {
+    const draft = join(temporary, 'policy.json');
+    writeFileSync(draft, `${JSON.stringify(starterPolicy, null, 2)}\n`, { mode: 0o600 });
+    // Publish a complete file without replacing one another writer created.
+    try {
+      linkSync(draft, path);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  } finally {
+    rmSync(temporary, { recursive: true });
+  }
+  return readFileSync(path, 'utf8');
+}
+
+export function loadPolicy(path, { initialize = false } = {}) {
+  try {
+    return parsePolicy(JSON.parse(readPolicyFile(path, initialize)));
+  } catch {
     throw new Error('GitHub policy file must be readable and valid');
   }
 }

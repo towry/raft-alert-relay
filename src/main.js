@@ -45,7 +45,7 @@ function port(name, fallback) {
 
 function githubSettings(statePath) {
   const override = process.env.GITHUB_RELAY_POLICY_FILE?.trim();
-  const policy = loadPolicy(override || join(dirname(statePath), 'github-policy.json'), { optional: !override });
+  const policy = loadPolicy(override || join(dirname(statePath), 'github-policy.json'), { initialize: !override });
   if (!policy) return undefined;
   const webhookPort = port('GITHUB_WEBHOOK_PORT', 9421);
   const subscriptionPort = port('GITHUB_SUBSCRIPTION_PORT', 9422);
