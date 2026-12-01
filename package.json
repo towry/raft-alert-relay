@@ -4,7 +4,8 @@
   "description": "Route monitoring alerts to Raft",
   "scripts": {
     "test": "node --test",
-    "start": "node src/main.js"
+    "start": "node src/main.js",
+    "start:github": "node src/github-main.js"
   },
   "license": "MIT",
   "type": "module",

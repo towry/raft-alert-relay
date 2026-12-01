@@ -1,6 +1,6 @@
 # Raft Alert Relay
 
-Send monitoring alerts to a Raft channel. The relay mentions an assigned agent when an alert fires, suppresses repeats, and posts the recovery in the original thread. Slack is the first built-in provider. It listens for Grafana notifications already arriving in a Slack channel.
+Send monitoring alerts to a Raft channel. The relay mentions an assigned agent when an alert fires, suppresses repeats, and posts the recovery in the original thread. The Slack provider listens for Grafana notifications already arriving in a Slack channel. The separate [GitHub relay](#github-subscriptions) sends events to a subscribed channel, thread, or task.
 
 ## Setup
 
@@ -33,3 +33,57 @@ The Slack connection is outbound. An event is acknowledged once the matching ale
 The core consumes alert records with a unique `eventId`, stable incident `key`, comparable integer `observedAt`, `status` (`firing` or `resolved`), and a `name`. Records can carry a `body` with the original alert instance text. The relay forwards that text below its heading, neutralizes embedded mentions, and marks bodies truncated after 30,000 characters. Older records can still carry summary fields. A provider implements `start(enqueue)` and `stop()`, normalizes source events, and calls `enqueue` before acknowledging a source delivery. Slack-specific parsing and filters live in `src/providers/slack.js`.
 
 Run `npm test` for the parser, queue, retry, and Raft SDK contract tests. The tests use synthetic data and make no live Slack or Raft calls.
+
+## GitHub subscriptions
+
+Run the GitHub relay with `npm run start:github`. Give it a separate OS service user, SQLite database, and Raft sending identity. Keep the policy file, credential, and database readable only by the service and its administrator. Add that external agent to each destination channel with permission to send messages and reply in tasks.
+
+| Setting | Description |
+| --- | --- |
+| `RAFT_SERVER_URL` | Raft API HTTPS origin. |
+| `RAFT_AGENT_CREDENTIAL` | Credential for the GitHub relay's Raft external agent. |
+| `GITHUB_RELAY_POLICY_FILE` | Path to a private JSON file with webhook secrets, subscription tokens, and their allowed routes. |
+| `GITHUB_STATE_PATH` | Persistent SQLite database. Defaults to `data/github-relay.sqlite`. Run one process per database. |
+| `GITHUB_WEBHOOK_PORT` | Loopback port for the reverse proxy. Defaults to `9421`. |
+| `GITHUB_SUBSCRIPTION_PORT` | Loopback port for local subscription management. Defaults to `9422`. |
+
+Give each repository a distinct random webhook secret. Give each authorized local caller a distinct random bearer token of at least 32 URL-safe characters. The policy maps each caller to the repositories and Raft channels it may use. A channel grant includes its threads and task discussions. Give private repositories only destinations approved to receive their events.
+
+```json
+{
+  "webhooks": {
+    "example/project": "<random webhook secret of at least 32 characters>"
+  },
+  "clients": {
+    "build-agent": {
+      "token": "<random URL-safe token of at least 32 characters>",
+      "routes": {
+        "example/project": ["#ci"]
+      }
+    }
+  }
+}
+```
+
+Expose only `/webhooks/github/<owner>/<repo>` on an HTTPS reverse proxy to the webhook listener. Configure one repository webhook with that URL, content type `application/json`, the matching secret, and the **Pull requests** and **Workflow runs** events. Repository webhook setup requires repository admin access. GitHub sends a signed ping when the hook is registered. [GitHub webhook setup](https://docs.github.com/en/webhooks/using-webhooks/creating-webhooks)
+
+### Manage subscriptions from the relay host
+
+Provide the caller's bearer token through `GITHUB_SUBSCRIPTION_TOKEN`. Subscribe to a completed workflow and reply to task 7 in `#ci`:
+
+```sh
+printf 'Authorization: Bearer %s\n' "$GITHUB_SUBSCRIPTION_TOKEN" |
+  curl -fsS http://127.0.0.1:9422/subscriptions -H @- \
+    --json '{"repo":"example/project","event":"workflow_run.completed","workflow":"Build","target":"#ci:#7"}'
+```
+
+Use `#ci` for a channel or `#ci:aabbccdd` for a thread. Supported events and optional exact-match filters:
+
+| Event | Filters |
+| --- | --- |
+| `pull_request.merged` | `branch` (PR base branch), `pr` (PR number). |
+| `workflow_run.completed` | `branch` (run head branch), `workflow` (workflow name), `conclusion` (such as `success` or `failure`), `pr` (a PR number GitHub associates with the run in this repository). |
+
+If GitHub omits the PR association for a workflow run, a PR-filtered subscription skips that run. A subscription without a conclusion filter receives all outcomes. POST returns the subscription ID and repeating the same POST returns the existing subscription. Use the same authorization header to `GET /subscriptions` and to `DELETE /subscriptions/<id>`. Deleting a subscription stops future matches. Previously queued posts may still arrive while at least one matching caller retains permission. Restart the relay after editing the policy to apply route revocations to queued posts as well.
+
+The webhook receiver verifies the signature and commits the delivery ID and matching posts in SQLite before acknowledging GitHub. Multiple matches to the same destination yield one post per delivery. The sender retries with the same Raft idempotency key across restarts. GitHub does not automatically retry failed webhook attempts. Use Recent Deliveries to redeliver. [Handling failed webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries)
