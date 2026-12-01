@@ -36,11 +36,11 @@ Run `npm test` for the parser, queue, retry, and Raft SDK contract tests. The te
 
 ## GitHub subscriptions
 
-Set `GITHUB_RELAY_POLICY_FILE` on the existing relay and run `npm start` to enable GitHub alongside Slack. Both sources use the same Raft sending identity and `STATE_PATH`, with separate queues in SQLite. Keep the policy file and database private to the relay service. Add the sending identity to the GitHub destinations so it can post and reply in tasks.
+Save `github-policy.json` next to the relay SQLite database and run `npm start` to enable GitHub alongside Slack. The default location is `data/github-policy.json`. If the default file is absent, the relay starts in Slack-only mode. Both sources use the same Raft sending identity and `STATE_PATH`, with separate queues in SQLite. Keep the policy file and database private to the relay service. Add the sending identity to the GitHub destinations so it can post and reply in tasks.
 
 | Setting | Description |
 | --- | --- |
-| `GITHUB_RELAY_POLICY_FILE` | Path to a private JSON file with webhook secrets, subscription tokens, and their allowed routes. |
+| `GITHUB_RELAY_POLICY_FILE` | Optional override for the default policy file path. An explicitly configured file must be readable and valid. |
 | `GITHUB_WEBHOOK_PORT` | Loopback port for the reverse proxy. Defaults to `9421`. |
 | `GITHUB_SUBSCRIPTION_PORT` | Loopback port for local subscription management. Defaults to `9422`. |
 

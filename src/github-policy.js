@@ -58,10 +58,11 @@ export function parsePolicy(config) {
   };
 }
 
-export function loadPolicy(path) {
+export function loadPolicy(path, { optional = false } = {}) {
   try {
     return parsePolicy(JSON.parse(readFileSync(path, 'utf8')));
-  } catch {
-    throw new Error('Set GITHUB_RELAY_POLICY_FILE to a readable, valid policy file');
+  } catch (error) {
+    if (optional && error.code === 'ENOENT') return undefined;
+    throw new Error('GitHub policy file must be readable and valid');
   }
 }

@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import { dirname, join } from 'node:path';
 import { createPublisherClient, runDeliveryLoop } from './delivery.js';
 import { createGitHubServers } from './github-http.js';
 import { loadPolicy } from './github-policy.js';
@@ -42,19 +43,21 @@ function port(name, fallback) {
   return value;
 }
 
-function githubSettings() {
-  const policyPath = process.env.GITHUB_RELAY_POLICY_FILE?.trim();
-  if (!policyPath) return undefined;
+function githubSettings(statePath) {
+  const override = process.env.GITHUB_RELAY_POLICY_FILE?.trim();
+  const policy = loadPolicy(override || join(dirname(statePath), 'github-policy.json'), { optional: !override });
+  if (!policy) return undefined;
   const webhookPort = port('GITHUB_WEBHOOK_PORT', 9421);
   const subscriptionPort = port('GITHUB_SUBSCRIPTION_PORT', 9422);
   if (webhookPort === subscriptionPort) throw new Error('Use separate webhook and subscription ports');
-  return { policy: loadPolicy(policyPath), webhookPort, subscriptionPort };
+  return { policy, webhookPort, subscriptionPort };
 }
 
 function settings() {
   const provider = process.env.ALERT_PROVIDER?.trim() || 'slack';
   const providers = new Map([['slack', slackProvider]]);
   if (!providers.has(provider)) throw new Error('ALERT_PROVIDER must be slack');
+  const statePath = process.env.STATE_PATH?.trim() || 'data/relay.sqlite';
   return {
     ...raftConfig(),
     provider: providers.get(provider),
@@ -63,8 +66,8 @@ function settings() {
       id: required('RAFT_ON_CALL_ID', /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i),
       name: required('RAFT_ON_CALL_HANDLE', /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),
     },
-    statePath: process.env.STATE_PATH?.trim() || 'data/relay.sqlite',
-    github: githubSettings(),
+    statePath,
+    github: githubSettings(statePath),
   };
 }
 
