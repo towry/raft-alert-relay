@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { sendWithRetry } from './delivery.js';
 
 const MAX_ALERT_BODY_LENGTH = 30_000;
 
@@ -38,7 +39,7 @@ export function createRelay({ store, send, target, onCall }) {
   return async function deliverNext(now = Date.now()) {
     const item = store.first(now);
     if (!item) return false;
-    const { id, alert, request, attempts } = item;
+    const { id, payload: alert, request } = item;
     const incident = store.incident(alert.key);
 
     if (incident && alert.observedAt <= incident.observed_at) {
@@ -61,13 +62,7 @@ export function createRelay({ store, send, target, onCall }) {
     };
 
     if (!request) store.rememberRequest(id, message);
-    let messageId;
-    try {
-      messageId = await send(message);
-    } catch (error) {
-      store.defer(id, now + Math.min(1_000 * 2 ** attempts, 60_000));
-      throw error;
-    }
+    const messageId = await sendWithRetry(store, item, now, () => send(message));
     const thread = firing ? `${message.target}:${messageId.slice(0, 8)}` : incident.thread;
     store.finish(id, alert, thread);
     return true;
