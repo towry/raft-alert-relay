@@ -1,6 +1,6 @@
 # Raft Alert Relay
 
-Send monitoring alerts to a Raft channel. The relay mentions an assigned agent when an alert fires, suppresses repeats, and posts the recovery in the original thread. The Slack provider listens for Grafana notifications already arriving in a Slack channel. The separate [GitHub relay](#github-subscriptions) sends events to a subscribed channel, thread, or task.
+Send monitoring alerts to a Raft channel. The relay mentions an assigned agent when an alert fires, suppresses repeats, and posts the recovery in the original thread. The Slack provider listens for Grafana notifications already arriving in a Slack channel. Enable [GitHub subscriptions](#github-subscriptions) to send repository events to a channel, thread, or task.
 
 ## Setup
 
@@ -36,14 +36,11 @@ Run `npm test` for the parser, queue, retry, and Raft SDK contract tests. The te
 
 ## GitHub subscriptions
 
-Run the GitHub relay with `npm run start:github`. Give it a separate OS service user, SQLite database, and Raft sending identity. Keep the policy file, credential, and database readable only by the service and its administrator. Add that external agent to each destination channel with permission to send messages and reply in tasks.
+Set `GITHUB_RELAY_POLICY_FILE` on the existing relay and run `npm start` to enable GitHub alongside Slack. Both sources use the same Raft sending identity and `STATE_PATH`, with separate queues in SQLite. Keep the policy file and database private to the relay service. Add the sending identity to the GitHub destinations so it can post and reply in tasks.
 
 | Setting | Description |
 | --- | --- |
-| `RAFT_SERVER_URL` | Raft API HTTPS origin. |
-| `RAFT_AGENT_CREDENTIAL` | Credential for the GitHub relay's Raft external agent. |
 | `GITHUB_RELAY_POLICY_FILE` | Path to a private JSON file with webhook secrets, subscription tokens, and their allowed routes. |
-| `GITHUB_STATE_PATH` | Persistent SQLite database. Defaults to `data/github-relay.sqlite`. Run one process per database. |
 | `GITHUB_WEBHOOK_PORT` | Loopback port for the reverse proxy. Defaults to `9421`. |
 | `GITHUB_SUBSCRIPTION_PORT` | Loopback port for local subscription management. Defaults to `9422`. |
 

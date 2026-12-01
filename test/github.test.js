@@ -9,7 +9,9 @@ import { createPublisherClient } from '../src/delivery.js';
 import { createGitHubServers } from '../src/github-http.js';
 import { parsePolicy } from '../src/github-policy.js';
 import { createGitHubDelivery } from '../src/github-relay.js';
-import { openGitHubStore } from '../src/github-store.js';
+import { createGitHubStore } from '../src/github-store.js';
+import { runRelay } from '../src/main.js';
+import { openDatabase } from '../src/store.js';
 
 const repo = 'example/project';
 const repository = { full_name: 'Example/Project', id: 37 };
@@ -24,6 +26,11 @@ const policy = parsePolicy({
   },
 });
 
+function openGitHubStore(path) {
+  const db = openDatabase(path);
+  return { ...createGitHubStore(db), close: () => db.close() };
+}
+
 async function httpFixture(t, store) {
   const servers = createGitHubServers({ policy, store });
   for (const server of Object.values(servers)) {
@@ -32,9 +39,13 @@ async function httpFixture(t, store) {
   }
   const base = (server) => `http://127.0.0.1:${server.address().port}`;
 
+  return githubRequests(base(servers.webhook), base(servers.subscriptions));
+}
+
+function githubRequests(webhookBase, subscriptionBase) {
   return {
     manage(method, path = '/subscriptions', body, token = readerToken) {
-      return fetch(base(servers.subscriptions) + path, {
+      return fetch(subscriptionBase + path, {
         method,
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -42,7 +53,7 @@ async function httpFixture(t, store) {
     },
     hook(type, event, { deliveryId = randomUUID(), signed = true, original = event } = {}) {
       const signature = createHmac('sha256', webhookSecret).update(JSON.stringify(original)).digest('hex');
-      return fetch(`${base(servers.webhook)}/webhooks/github/${repo}`, {
+      return fetch(`${webhookBase}/webhooks/github/${repo}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -53,8 +64,8 @@ async function httpFixture(t, store) {
         body: JSON.stringify(event),
       });
     },
-    webhookBase: base(servers.webhook),
-    subscriptionBase: base(servers.subscriptions),
+    webhookBase,
+    subscriptionBase,
   };
 }
 
@@ -222,4 +233,73 @@ test('delivery receipt and dispatch survive a restart and keep the same key on r
   });
   assert.equal(await afterRevocation(), true);
   assert.equal(await deliver(), false);
+});
+
+test('the main relay runs Slack and GitHub together on one SQLite database', { timeout: 5000 }, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'combined-relay-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const statePath = join(directory, 'relay.sqlite');
+  const controller = new AbortController();
+  const ready = Promise.withResolvers();
+  const delivered = Promise.withResolvers();
+  const requests = [];
+  const errors = [];
+  const config = {
+    statePath,
+    target: '#alerts',
+    onCall: { name: 'on-call', id: 'abcd1234-0000-4000-8000-000000000000' },
+    github: { policy, webhookPort: 0, subscriptionPort: 0 },
+  };
+  let stopped = false;
+  const worker = runRelay({
+    config,
+    signal: controller.signal,
+    provider: {
+      async start(enqueue) {
+        enqueue([{ eventId: 'slack:sample:0', key: 'fixture', observedAt: 1, status: 'firing', name: 'Fixture' }]);
+      },
+      async stop() {
+        stopped = true;
+      },
+    },
+    client: publisher(async (_input, init) => {
+      requests.push(JSON.parse(init.body));
+      if (requests.length === 2) delivered.resolve();
+      return receipt();
+    }),
+    logger: {
+      info(message) {
+        const ports = /loopback ports (\d+) and (\d+)$/.exec(message);
+        if (ports) ready.resolve(ports.slice(1).map((port) => `http://127.0.0.1:${port}`));
+      },
+      error: (error) => errors.push(error),
+    },
+  });
+
+  try {
+    const endpoints = await Promise.race([ready.promise, worker]);
+    const { manage, hook } = githubRequests(...endpoints);
+    const subscription = { repo, event: 'workflow_run.completed', target: '#ci:#7' };
+    assert.equal((await manage('POST', '/subscriptions', subscription)).status, 201);
+    assert.equal((await hook('workflow_run', completedRun())).status, 202);
+    await Promise.race([delivered.promise, worker]);
+  } finally {
+    controller.abort();
+    await worker;
+  }
+
+  assert.equal(stopped, true);
+  assert.deepEqual(errors, []);
+  assert.equal(requests[0].target, '#alerts');
+  assert.equal(requests[1].channel, '#ci');
+  assert.equal(requests[1].task_number, 7);
+
+  const db = openDatabase(statePath);
+  try {
+    assert.equal(db.prepare('SELECT thread FROM incidents WHERE key = ?').get('fixture').thread, '#alerts:abcd1234');
+    assert.equal(db.prepare('SELECT target FROM github_subscriptions').get().target, '#ci:#7');
+    assert.equal(db.prepare('SELECT COUNT(*) AS remaining FROM github_pending').get().remaining, 0);
+  } finally {
+    db.close();
+  }
 });

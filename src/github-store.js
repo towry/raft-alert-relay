@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
 import { matchesEvent } from './github-events.js';
-import { createQueue, openDatabase, transaction } from './store.js';
+import { createQueue, transaction } from './store.js';
 
-export function openGitHubStore(path) {
-  const db = openDatabase(path);
-  const queue = createQueue(db);
+export function createGitHubStore(db) {
+  const queue = createQueue(db, 'github_pending');
   db.exec(`
     CREATE TABLE IF NOT EXISTS github_subscriptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -67,6 +66,5 @@ export function openGitHubStore(path) {
         }
       });
     },
-    close: () => db.close(),
   };
 }

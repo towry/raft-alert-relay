@@ -21,9 +21,9 @@ export function transaction(db, work) {
   }
 }
 
-export function createQueue(db) {
+export function createQueue(db, table = 'pending') {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS pending (
+    CREATE TABLE IF NOT EXISTS ${table} (
       id INTEGER PRIMARY KEY,
       event_id TEXT NOT NULL UNIQUE,
       incident_key TEXT NOT NULL,
@@ -32,21 +32,21 @@ export function createQueue(db) {
       retry_at INTEGER NOT NULL DEFAULT 0,
       attempts INTEGER NOT NULL DEFAULT 0
     );
-    CREATE INDEX IF NOT EXISTS pending_by_incident ON pending (incident_key, id);
+    CREATE INDEX IF NOT EXISTS ${table}_by_incident ON ${table} (incident_key, id);
   `);
-  const add = db.prepare('INSERT OR IGNORE INTO pending (event_id, incident_key, alert) VALUES (?, ?, ?)');
+  const add = db.prepare(`INSERT OR IGNORE INTO ${table} (event_id, incident_key, alert) VALUES (?, ?, ?)`);
   const first = db.prepare(`
-    SELECT * FROM pending AS current
+    SELECT * FROM ${table} AS current
     WHERE retry_at <= ?
       AND NOT EXISTS (
-        SELECT 1 FROM pending AS earlier
+        SELECT 1 FROM ${table} AS earlier
         WHERE earlier.incident_key = current.incident_key AND earlier.id < current.id
       )
     ORDER BY id LIMIT 1
   `);
-  const defer = db.prepare('UPDATE pending SET retry_at = ?, attempts = attempts + 1 WHERE id = ?');
-  const rememberRequest = db.prepare('UPDATE pending SET request = ? WHERE id = ?');
-  const remove = db.prepare('DELETE FROM pending WHERE id = ?');
+  const defer = db.prepare(`UPDATE ${table} SET retry_at = ?, attempts = attempts + 1 WHERE id = ?`);
+  const rememberRequest = db.prepare(`UPDATE ${table} SET request = ? WHERE id = ?`);
+  const remove = db.prepare(`DELETE FROM ${table} WHERE id = ?`);
 
   return {
     add: (eventId, key, payload) => add.run(eventId, key, JSON.stringify(payload)),
@@ -66,8 +66,7 @@ export function createQueue(db) {
   };
 }
 
-export function openStore(path) {
-  const db = openDatabase(path);
+export function createAlertStore(db) {
   const queue = createQueue(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS incidents (
@@ -99,6 +98,10 @@ export function openStore(path) {
         queue.discard(id);
       });
     },
-    close: () => db.close(),
   };
+}
+
+export function openStore(path) {
+  const db = openDatabase(path);
+  return { ...createAlertStore(db), close: () => db.close() };
 }

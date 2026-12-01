@@ -29,6 +29,10 @@ export async function runDeliveryLoop(deliverNext, signal, onFailure) {
     } catch {
       onFailure();
     }
-    await delay(500, undefined, { signal });
+    try {
+      await delay(500, undefined, { signal });
+    } catch (error) {
+      if (error.name !== 'AbortError') throw error;
+    }
   }
 }
